@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="Shoot a photo of any screen or page, copy the text off it, and log it on your phone.">
+<meta name="description" content="Shoot a photo of any screen or page, the app reads the text automatically, and logs it on your phone.">
 <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#16140f" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -381,6 +381,45 @@
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+  .pill.mini { padding: 6px 13px; font-size: 13px; }
+
+  .ocr {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 13.5px;
+    color: var(--muted);
+  }
+  .ocr.err { color: var(--danger); }
+  .ocr .bar {
+    flex: 1;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--line);
+    overflow: hidden;
+  }
+  .ocr .bar i {
+    display: block;
+    height: 100%;
+    width: 0%;
+    background: var(--accent);
+    transition: width 0.25s;
+  }
+
+  .field-label {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    color: var(--muted);
+    margin: 2px 0 -8px 4px;
+  }
+  textarea.short { min-height: 74px; }
+
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; }
   }
@@ -391,7 +430,10 @@
 <div id="app">
   <header class="top">
     <div class="brand"><span class="mark" aria-hidden="true"></span> SnapLog</div>
-    <div class="count" id="count"></div>
+    <div style="display:flex;align-items:center;gap:10px">
+      <span class="count" id="count"></span>
+      <button class="pill mini" id="btnExport">Export</button>
+    </div>
   </header>
 
   <main id="list" aria-live="polite"></main>
@@ -412,11 +454,18 @@
         <button class="pill primary" id="edSave">Save</button>
       </div>
       <div class="photo-frame"><img id="edImg" alt="Captured photo"></div>
-      <div class="tip"><span aria-hidden="true">&#9782;</span><span><strong>Grab the text:</strong> touch and hold any text inside the photo. iPhone highlights it, then Copy. Paste it below. If it is a diagram or drawing, just save the photo alone.</span></div>
-      <div class="row">
-        <button class="pill" id="edPaste">Paste from clipboard</button>
+      <div class="ocr" id="ocrBox">
+        <span id="ocrMsg">Reading the photo&hellip;</span>
+        <span class="bar"><i id="ocrBar"></i></span>
       </div>
-      <textarea id="edText" placeholder="Text from the photo, or your own note..."></textarea>
+      <div class="tip" id="ocrFallback" hidden>
+        <span aria-hidden="true">&#9888;</span>
+        <span><strong>Backup plan:</strong> touch and hold the text inside the photo, tap Copy, then <button class="pill mini" id="edPaste">Paste it here</button></span>
+      </div>
+      <div class="field-label">Text from the photo (edit freely)</div>
+      <textarea id="edText" placeholder="Text read from the photo lands here..."></textarea>
+      <div class="field-label">Your own notes</div>
+      <textarea id="edOwn" class="short" placeholder="Add anything: context, todos, where this came from..."></textarea>
     </div>
   </section>
 
@@ -428,6 +477,9 @@
         <button class="pill danger" id="dtDelete">Delete</button>
       </div>
       <div class="photo-frame"><img id="dtImg" alt="Saved photo"></div>
+      <div class="field-label" id="dtOwnLabel">Your notes</div>
+      <div class="note-text" id="dtOwn"></div>
+      <div class="field-label">Text from the photo</div>
       <div class="note-text" id="dtText"></div>
       <div class="row">
         <button class="pill grow" id="dtCopy">Copy text</button>
@@ -439,6 +491,7 @@
   <div class="toast" id="toast" role="status"></div>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
 <script>
 (function () {
   "use strict";
@@ -561,8 +614,8 @@
           '<p>Made for grabbing notes off your computer screen, a PDF, a whiteboard, anything.</p>' +
           '<ol>' +
           '<li><span class="n">1</span><span>Tap <strong>Camera</strong> and shoot the screen or page.</span></li>' +
-          '<li><span class="n">2</span><span>Touch and hold the text in the photo. iPhone reads text in photos, so you can select and copy it straight off the image.</span></li>' +
-          '<li><span class="n">3</span><span>Paste, save. It is logged here and you can send it to Notes, Messages, or any other app.</span></li>' +
+          '<li><span class="n">2</span><span>The app reads the text off the photo automatically. Fix anything it got wrong and add your own notes.</span></li>' +
+          '<li><span class="n">3</span><span>Save. It is logged here, and you can send any note to Notes or Messages, or export everything as one file.</span></li>' +
           '</ol>' +
           '<p class="hint">Everything stays on this phone. Tip: open the Share menu in Safari and Add to Home Screen so this works like a real app.</p>';
         list.appendChild(empty);
@@ -582,9 +635,10 @@
         var when = document.createElement("div");
         when.className = "when";
         when.textContent = fmtWhen(n.ts);
+        var preview = n.own || n.text;
         var snip = document.createElement("div");
-        snip.className = "snippet" + (n.text ? "" : " none");
-        snip.textContent = n.text || "Photo only";
+        snip.className = "snippet" + (preview ? "" : " none");
+        snip.textContent = preview || "Photo only";
         body.appendChild(when);
         body.appendChild(snip);
         card.appendChild(img);
@@ -595,15 +649,81 @@
     });
   }
 
+  // Tidy raw OCR output into readable note text.
+  function tidy(raw) {
+    var lines = raw.split("\n").map(function (s) {
+      return s.replace(/\s{2,}/g, " ").trim();
+    });
+    var out = [];
+    lines.forEach(function (s) {
+      if (s === "" && out[out.length - 1] === "") return;   // collapse blank runs
+      if (s.length === 1 && /[^A-Za-z0-9]/.test(s)) return; // lone junk chars
+      out.push(s);
+    });
+    return out.join("\n").trim();
+  }
+
+  var ocrRun = 0;
+  function runOcr(blob) {
+    var run = ++ocrRun;
+    var box = $("ocrBox"), bar = $("ocrBar"), msg = $("ocrMsg");
+    $("ocrFallback").hidden = true;
+    box.hidden = false;
+    box.classList.remove("err");
+    bar.style.width = "5%";
+    msg.textContent = "Reading the photo…";
+    if (!window.Tesseract) { ocrFail(); return; }
+    Tesseract.recognize(blob, "eng", {
+      logger: function (m) {
+        if (run !== ocrRun) return;
+        if (m.status === "recognizing text") {
+          var pct = Math.round(m.progress * 100);
+          bar.style.width = pct + "%";
+          msg.textContent = "Reading the photo… " + pct + "%";
+        } else {
+          msg.textContent = "Warming up the reader…";
+        }
+      }
+    }).then(function (res) {
+      if (run !== ocrRun) return;
+      var text = tidy((res && res.data && res.data.text) || "");
+      if (!text) { ocrFail("No text found in this photo."); return; }
+      var boxEl = $("edText");
+      boxEl.value = boxEl.value ? boxEl.value + "\n" + text : text;
+      box.hidden = true;
+    }).catch(function () {
+      if (run === ocrRun) ocrFail();
+    });
+  }
+
+  function ocrFail(message) {
+    var box = $("ocrBox");
+    box.hidden = false;
+    box.classList.add("err");
+    $("ocrBar").style.width = "0%";
+    $("ocrMsg").textContent = message || "Could not auto-read this one.";
+    $("ocrFallback").hidden = false;
+  }
+
+  function combined(n) {
+    var parts = [];
+    if (n.own) parts.push(n.own);
+    if (n.text) parts.push(n.text);
+    return parts.join("\n\n");
+  }
+
   function openEditor(blob) {
     pending = { blob: blob };
     $("edImg").src = URL.createObjectURL(blob);
     $("edText").value = "";
+    $("edOwn").value = "";
     $("editor").hidden = false;
     window.scrollTo(0, 0);
+    runOcr(blob);
   }
 
   function closeEditor() {
+    ocrRun++; // cancel any in-flight OCR result
     $("editor").hidden = true;
     pending = null;
     $("fileCam").value = "";
@@ -617,6 +737,10 @@
     var t = $("dtText");
     t.textContent = note.text || "No text saved with this photo.";
     t.className = "note-text" + (note.text ? "" : " none");
+    var hasOwn = !!note.own;
+    $("dtOwnLabel").hidden = !hasOwn;
+    $("dtOwn").hidden = !hasOwn;
+    if (hasOwn) $("dtOwn").textContent = note.own;
     $("detail").hidden = false;
     window.scrollTo(0, 0);
   }
@@ -658,6 +782,7 @@
       id: String(Date.now()) + Math.random().toString(36).slice(2, 7),
       ts: Date.now(),
       text: $("edText").value.trim(),
+      own: $("edOwn").value.trim(),
       blob: pending.blob
     };
     dbPut(note).then(function () {
@@ -675,8 +800,8 @@
   });
 
   $("dtCopy").addEventListener("click", function () {
-    if (!current || !current.text) { toast("No text on this note"); return; }
-    navigator.clipboard.writeText(current.text).then(function () {
+    if (!current || !combined(current)) { toast("No text on this note"); return; }
+    navigator.clipboard.writeText(combined(current)).then(function () {
       toast("Copied");
     }).catch(function () {
       toast("Could not copy");
@@ -686,8 +811,8 @@
   $("dtShare").addEventListener("click", function () {
     if (!current) return;
     if (!navigator.share) {
-      if (current.text) {
-        navigator.clipboard.writeText(current.text).then(function () {
+      if (combined(current)) {
+        navigator.clipboard.writeText(combined(current)).then(function () {
           toast("Sharing not available here, text copied instead");
         });
       } else {
@@ -695,12 +820,36 @@
       }
       return;
     }
-    var payload = { text: current.text || "Photo note from SnapLog" };
+    var payload = { text: combined(current) || "Photo note from SnapLog" };
     var file = new File([current.blob], "snaplog.jpg", { type: "image/jpeg" });
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       payload.files = [file];
     }
     navigator.share(payload).catch(function () { /* user closed the sheet */ });
+  });
+
+  $("btnExport").addEventListener("click", function () {
+    dbAll().then(function (notes) {
+      if (!notes.length) { toast("Nothing to export yet"); return; }
+      notes.sort(function (a, b) { return b.ts - a.ts; });
+      var md = "# SnapLog notes\n\n" + notes.map(function (n) {
+        var s = "## " + fmtWhen(n.ts) + "\n\n";
+        if (n.own) s += n.own + "\n\n";
+        if (n.text) s += n.text + "\n";
+        if (!n.own && !n.text) s += "(photo only)\n";
+        return s;
+      }).join("\n---\n\n");
+      var file = new File([md], "snaplog-notes.md", { type: "text/markdown" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file] }).catch(function () { /* closed sheet */ });
+        return;
+      }
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(file);
+      a.download = "snaplog-notes.md";
+      a.click();
+      toast("Exported all notes");
+    });
   });
 
   $("dtDelete").addEventListener("click", function () {
