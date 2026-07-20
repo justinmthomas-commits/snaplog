@@ -420,6 +420,23 @@
   }
   textarea.short { min-height: 74px; }
 
+  .day-h {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin: 12px 4px -2px;
+  }
+  .card .title {
+    margin-top: 2px;
+    font-weight: 650;
+    font-size: 15px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; }
   }
@@ -450,7 +467,7 @@
     <div class="sheet-inner">
       <div class="sheet-bar">
         <button class="pill" id="edCancel">Cancel</button>
-        <span class="title">New capture</span>
+        <span class="title" id="edTitle">New capture</span>
         <button class="pill primary" id="edSave">Save</button>
       </div>
       <div class="photo-frame"><img id="edImg" alt="Captured photo"></div>
@@ -482,6 +499,7 @@
       <div class="field-label">Text from the photo</div>
       <div class="note-text" id="dtText"></div>
       <div class="row">
+        <button class="pill grow" id="dtEdit">Edit</button>
         <button class="pill grow" id="dtCopy">Copy text</button>
         <button class="pill grow primary" id="dtShare">Send to another app</button>
       </div>
@@ -567,6 +585,30 @@
       " " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   }
 
+  function fmtTime(ts) {
+    return new Date(ts).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  }
+
+  function dayLabel(ts) {
+    var d = new Date(ts);
+    var today = new Date();
+    var yesterday = new Date(today.getTime() - 86400000);
+    if (d.toDateString() === today.toDateString()) return "Today";
+    if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
+    var opts = { weekday: "short", month: "short", day: "numeric" };
+    if (d.getFullYear() !== today.getFullYear()) opts.year = "numeric";
+    return d.toLocaleDateString(undefined, opts);
+  }
+
+  // First line becomes the note's title; the rest is the preview.
+  function splitNote(n) {
+    var all = combined(n);
+    if (!all) return { title: "", rest: "" };
+    var idx = all.indexOf("\n");
+    if (idx === -1) return { title: all, rest: "" };
+    return { title: all.slice(0, idx).trim(), rest: all.slice(idx + 1).trim() };
+  }
+
   // Downscale to keep storage small; honor EXIF orientation.
   function processFile(file) {
     var decode = window.createImageBitmap
@@ -622,7 +664,16 @@
         return;
       }
 
+      var lastDay = null;
       notes.forEach(function (n) {
+        var day = dayLabel(n.ts);
+        if (day !== lastDay) {
+          var h = document.createElement("div");
+          h.className = "day-h";
+          h.textContent = day;
+          list.appendChild(h);
+          lastDay = day;
+        }
         var card = document.createElement("button");
         card.className = "card";
         card.setAttribute("aria-label", "Open note from " + fmtWhen(n.ts));
@@ -634,13 +685,21 @@
         body.className = "body";
         var when = document.createElement("div");
         when.className = "when";
-        when.textContent = fmtWhen(n.ts);
-        var preview = n.own || n.text;
-        var snip = document.createElement("div");
-        snip.className = "snippet" + (preview ? "" : " none");
-        snip.textContent = preview || "Photo only";
+        when.textContent = fmtTime(n.ts);
         body.appendChild(when);
-        body.appendChild(snip);
+        var parts = splitNote(n);
+        if (parts.title) {
+          var title = document.createElement("div");
+          title.className = "title";
+          title.textContent = parts.title;
+          body.appendChild(title);
+        }
+        if (!parts.title || parts.rest) {
+          var snip = document.createElement("div");
+          snip.className = "snippet" + (parts.title ? "" : " none");
+          snip.textContent = parts.title ? parts.rest : "Photo only";
+          body.appendChild(snip);
+        }
         card.appendChild(img);
         card.appendChild(body);
         card.addEventListener("click", function () { openDetail(n); });
@@ -714,12 +773,25 @@
 
   function openEditor(blob) {
     pending = { blob: blob };
+    $("edTitle").textContent = "New capture";
     $("edImg").src = URL.createObjectURL(blob);
     $("edText").value = "";
     $("edOwn").value = "";
     $("editor").hidden = false;
     window.scrollTo(0, 0);
     runOcr(blob);
+  }
+
+  function openEditorForEdit(note) {
+    pending = { blob: note.blob, editing: note };
+    $("edTitle").textContent = "Edit note";
+    $("ocrBox").hidden = true;
+    $("ocrFallback").hidden = true;
+    $("edImg").src = imgUrl(note);
+    $("edText").value = note.text || "";
+    $("edOwn").value = note.own || "";
+    $("editor").hidden = false;
+    window.scrollTo(0, 0);
   }
 
   function closeEditor() {
@@ -778,20 +850,28 @@
 
   $("edSave").addEventListener("click", function () {
     if (!pending) return;
+    var editing = pending.editing;
     var note = {
-      id: String(Date.now()) + Math.random().toString(36).slice(2, 7),
-      ts: Date.now(),
+      id: editing ? editing.id : String(Date.now()) + Math.random().toString(36).slice(2, 7),
+      ts: editing ? editing.ts : Date.now(),
       text: $("edText").value.trim(),
       own: $("edOwn").value.trim(),
       blob: pending.blob
     };
     dbPut(note).then(function () {
       closeEditor();
+      $("detail").hidden = true;
+      current = null;
       render();
       toast("Saved");
     }).catch(function () {
       toast("Could not save, storage may be full");
     });
+  });
+
+  $("dtEdit").addEventListener("click", function () {
+    if (!current) return;
+    openEditorForEdit(current);
   });
 
   $("dtBack").addEventListener("click", function () {
